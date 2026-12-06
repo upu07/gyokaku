@@ -13,11 +13,11 @@ const md = s => { const p = String(s).split('-'); return +p[1] + '/' + (+p[2]); 
 const pad = n => String(n).padStart(2, '0');
 const ymd = d => d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate());
 const today = () => ymd(new Date());
-const nowHM = () => { const d = new Date(); return pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 const DAY = 864e5, T = s => Date.parse(s + 'T00:00:00Z');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const clone = o => JSON.parse(JSON.stringify(o));
 const WD = ['日', '月', '火', '水', '木', '金', '土'];
+const dlg = $('dlg');
 let toastT;
 const toast = msg => { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove('on'), 2600); };
 
@@ -45,12 +45,11 @@ const search = q => {
 /* ───────── 端末内の設定・下書き ───────── */
 const KEY = 'gyokaku-local-v1';
 const mk = (sp, n, per) => ({ sp, n, per, kg: +(n * per).toFixed(1), price: '' });
-const newDraft = (keep = {}) => ({ id: null, date: keep.date || today(), time: nowHM(), place: { name: '', lat: null, lng: null }, entries: [], tfOn: true, memo: '', photos: [] });
+const newDraft = (keep = {}) => ({ id: null, date: keep.date || today(), place: { name: '', lat: null, lng: null }, entries: [], tfOn: true, memo: '', photos: [], ded: '', tax: '' });
 const DEF = {
   mode: 'kg', view: 'home', fee: 0, tf: 0, per: {},
   sim: { days: 4, m: 1, tfn: 1, cost: 0,
-    am: [mk('クルバニ', 1, 1.5), mk('ハヤー', 3, 0.8), mk('ビタロー', 3, 0.6), mk('ユダヤー', 1, 0.8), mk('オーバチャー', 2, 1.5), mk('長尾ミーバイ', 1, 1.0)],
-    pm: [mk('オーバチャー', 4, 1.5), mk('ハヤー', 2, 0.8), mk('長尾ミーバイ', 1, 1.0), mk('アーガイ', 1, 1.0)] },
+    day: [mk('クルバニ', 1, 1.5), mk('ハヤー', 5, 0.8), mk('ビタロー', 3, 0.6), mk('ユダヤー', 1, 0.8), mk('オーバチャー', 6, 1.5), mk('長尾ミーバイ', 2, 1.0), mk('アーガイ', 1, 1.0)] },
   mk: { sub: 'rank', filter: 't', sort: 'a', sp: '', from: '', to: '', quick: '1m' },
   draft: newDraft(), hist: { sub: 'cal', month: today().slice(0, 7), day: today(), open: null, who: 'me', period: 'all' },
   fr: { sub: 'cal', month: today().slice(0, 7), day: today(), open: null, who: '', period: 'all', rank: 'kg' },
@@ -61,6 +60,17 @@ if (!L || !L.sim || !L.draft) L = clone(DEF);
 L.hist = Object.assign(clone(DEF.hist), L.hist || {}, { who: 'me' });
 L.fr = Object.assign(clone(DEF.fr), L.fr || {}); L.mk = Object.assign(clone(DEF.mk), L.mk || {});
 if (L.view === 'sim') { L.view = 'mk'; L.mk.sub = 'sim'; } L.home = Object.assign(clone(DEF.home), L.home || {});
+// 昼／夜の2回区分をやめて1日単位にした（2026-12）。売上予測の朝・夕の魚を1日分にまとめる
+if (!L.sim.day) {
+  const day = [];
+  (L.sim.am || []).concat(L.sim.pm || []).forEach(r => {
+    const x = day.find(y => y.sp === r.sp);
+    if (!x) { day.push(clone(r)); return; }
+    x.n = (num(x.n) + num(r.n)) || ''; x.kg = +(num(x.kg) + num(r.kg)).toFixed(1) || '';
+  });
+  L.sim.day = day; delete L.sim.am; delete L.sim.pm;
+}
+if (L.draft) { delete L.draft.time; if (L.draft.ded == null) L.draft.ded = ''; if (L.draft.tax == null) L.draft.tax = ''; }
 let saveT; const saveL = () => { clearTimeout(saveT); saveT = setTimeout(() => { try { localStorage.setItem(KEY, JSON.stringify(L)); } catch (e) {} }, 250); };
 
 /* ───────── 記録の保存先 ───────── */
@@ -68,12 +78,14 @@ const LOCAL_TRIPS = 'gyokaku-trips-v1';
 const Store = {
   mode: 'local', user: null, profile: null, trips: [], friendsTrips: {}, sharers: [], ready: false,
   readLocal() { try { return JSON.parse(localStorage.getItem(LOCAL_TRIPS)) || []; } catch (e) { return []; } },
+  // 同じ日の記録が2つ以上ある（昼・夜で分けていた頃の記録）なら1つにまとめて保存し直す
+  migrateLocal() { const a = this.readLocal(), m = mergeByDate(a); if (m.length !== a.length) this.writeLocal(m); return m; },
   writeLocal(a) { try { localStorage.setItem(LOCAL_TRIPS, JSON.stringify(a)); } catch (e) { toast('この端末に保存できませんでした'); } },
   async init() {
     const cfg = window.FIREBASE_CONFIG;
-    if (!cfg) { this.trips = this.readLocal(); this.ready = true; return; }
+    if (!cfg) { this.trips = this.migrateLocal(); this.ready = true; return; }
     try { await FB.init(cfg); this.mode = 'cloud'; }
-    catch (e) { console.error(e); this.trips = this.readLocal(); this.ready = true; toast('ログイン機能に接続できません。この端末に保存します'); }
+    catch (e) { console.error(e); this.trips = this.migrateLocal(); this.ready = true; toast('ログイン機能に接続できません。この端末に保存します'); }
   },
   async save(t) {
     t.updatedAt = Date.now(); if (!t.id) t.id = uid(); if (!t.createdAt) t.createdAt = t.updatedAt;
@@ -82,10 +94,33 @@ const Store = {
   },
   async remove(id) {
     const tr = this.trips.find(x => x.id === id); (tr?.photos || []).forEach(p => Photos.del(p));
+    return this.drop(id);
+  },
+  // 記録だけを消す（写真は別の記録に移したので残す）
+  async drop(id) {
     if (this.user) return FB.removeTrip(id);
     const a = this.readLocal().filter(x => x.id !== id); this.writeLocal(a); this.trips = a;
   },
-  tripsOf(who) { return who === 'me' || !this.user ? this.trips : (this.friendsTrips[who] || []); }
+  // 1日1つの記録にする。同じ日の記録があればまとめて保存する。まとめた先の記録を返す
+  async saveDay(t) {
+    const others = this.trips.filter(x => x.date === t.date && x.id !== t.id);
+    if (!others.length) { await this.save(t); return t; }
+    const m = mergeTrips(others.concat([t]));
+    await this.save(m);
+    for (const x of others.concat([t])) if (x.id !== m.id && this.trips.some(y => y.id === x.id)) await this.drop(x.id);
+    return m;
+  },
+  // 自分の記録（クラウド）で同じ日が重なっていたらまとめる。古い記録の移行用
+  migrating: false,
+  async migrateCloud() {
+    if (this.migrating || !this.user) return;
+    const byD = {}; this.trips.forEach(t => (byD[t.date] = byD[t.date] || []).push(t));
+    const dup = Object.values(byD).filter(a => a.length > 1); if (!dup.length) return;
+    this.migrating = true;
+    try { for (const a of dup) { const m = mergeTrips(a); await FB.saveTrip(m); for (const x of a) if (x.id !== m.id) await FB.removeTrip(x.id); } }
+    catch (e) { console.warn(e); } finally { this.migrating = false; }
+  },
+  tripsOf(who) { return who === 'me' || !this.user ? this.trips : mergeByDate(this.friendsTrips[who] || []); }
 };
 
 /* Firebase（Auth + Firestore）。設定があるときだけ読み込む */
@@ -115,7 +150,7 @@ const FB = {
       await setDoc(doc(this.db, 'ids', id), { uid: u.uid });
     } catch (e) { console.warn(e); }
     this.unsub.push(onSnapshot(me, s => { Store.profile = s.data() || { id, name: id, friends: [] }; render(true); }));
-    this.unsub.push(onSnapshot(collection(this.db, 'users', u.uid, 'trips'), s => { Store.trips = s.docs.map(d => d.data()); render(true); }, e => console.warn(e)));
+    this.unsub.push(onSnapshot(collection(this.db, 'users', u.uid, 'trips'), s => { Store.trips = s.docs.map(d => d.data()); render(true); if (!s.metadata.fromCache) Store.migrateCloud(); }, e => console.warn(e)));
     // 自分をフレンドに追加してくれている人 = 記録を見られる相手
     this.unsub.push(onSnapshot(query(collection(this.db, 'users'), where('friends', 'array-contains', u.uid)), s => {
       Store.sharers = s.docs.map(d => ({ uid: d.id, ...d.data() })); render(true);
@@ -216,10 +251,31 @@ const kgOf = (r, mode = L.mode) => mode === 'kg' ? num(r.kg) : num(r.n) * perOf(
 const priceOf = (r, withPrice) => withPrice && r.price !== '' && r.price != null ? num(r.price) : (r.mp || mprice(r.sp));
 const tripGross = t => t.entries.reduce((s, r) => s + kgOf(r, t.mode) * priceOf(r, true), 0);
 const tripKg = t => t.entries.reduce((s, r) => s + kgOf(r, t.mode), 0);
-const tripCost = (t, g) => ({ fee: g * num(t.fee) / 100, tf: t.tfOn ? num(t.tf) : 0 });
-const tripNet = t => { const g = tripGross(t), c = tripCost(t, g); return g - c.fee - c.tf; };
-const isPM = t => (t.time || '00:00') >= '12:00';
-const subLine = (g, x) => `売上（手数料前） ${yen(g)}円` + (x.fee ? `／手数料 ${yen(x.fee)}円` : '') + (x.tf ? `／振込手数料 ${yen(x.tf)}円` : '') + (x.cost ? `／経費 ${yen(x.cost)}円` : '');
+// 精算書の控除額（円）が入っている記録は、%の手数料の代わりにその額を引く。消費税（円）は手取りに足す
+const tripCost = (t, g) => ({ fee: num(t.ded) > 0 ? num(t.ded) : g * num(t.fee) / 100, ded: num(t.ded) > 0, tax: num(t.tax), tf: t.tfOn ? num(t.tf) : 0 });
+const tripNet = t => { const g = tripGross(t), c = tripCost(t, g); return g + c.tax - c.fee - c.tf; };
+const subLine = (g, x) => `売上（手数料前） ${yen(g)}円` + (x.tax ? `＋消費税 ${yen(x.tax)}円` : '') + (x.fee ? `／${x.ded ? '控除額' : '手数料'} ${yen(x.fee)}円` : '') + (x.tf ? `／振込手数料 ${yen(x.tf)}円` : '') + (x.cost ? `／経費 ${yen(x.cost)}円` : '');
+const dayCount = trips => new Set(trips.map(t => t.date)).size;
+// 同じ日の記録を1つにまとめる（昼・夜で分けていた頃の記録や、同じ日に2回保存した記録）
+const mergeTrips = list => {
+  const a = list.slice().sort((x, y) => (x.createdAt || 0) - (y.createdAt || 0) || ((x.time || '') < (y.time || '') ? -1 : 1));
+  const f = a[0], modes = new Set(a.map(t => t.mode || 'kg')), mode = modes.size === 1 ? [...modes][0] : 'kg';
+  const entries = a.flatMap(t => (t.entries || []).map(r => mode === (t.mode || 'kg') ? clone(r) : Object.assign(clone(r), { kg: +kgOf(r, t.mode).toFixed(2) })));
+  const sum = k => { const v = a.reduce((s, t) => s + num(t[k]), 0); return v ? v : ''; };
+  const m = Object.assign(clone(f), {
+    mode, entries, ded: sum('ded'), tax: sum('tax'), tfOn: a.some(t => t.tfOn),
+    photos: [...new Set(a.flatMap(t => t.photos || []))],
+    memo: a.map(t => (t.memo || '').trim()).filter(Boolean).join('\n'),
+    place: clone((a.find(t => t.place?.name || t.place?.lat != null) || f).place || { name: '', lat: null, lng: null }),
+    createdAt: f.createdAt || Date.now()
+  });
+  delete m.time;
+  return m;
+};
+const mergeByDate = trips => {
+  const byD = {}; trips.forEach(t => (byD[t.date] = byD[t.date] || []).push(t));
+  return Object.values(byD).map(a => a.length > 1 ? mergeTrips(a) : a[0]);
+};
 const kv = a => $('kv').innerHTML = a.map(x => `<div><b>${x[0]}</b><span>${x[1]}</span></div>`).join('');
 const head = (title, label, big, sub) => { $('h1').textContent = title; $('bigl').textContent = label; $('big').innerHTML = big; $('bigs').textContent = sub || ''; };
 
@@ -363,12 +419,15 @@ const renderCalc = () => {
   const d = L.draft, editing = !!d.id;
   $('main').innerHTML = `
 <section class="band"><div class="wrap">
-${editing ? `<div class="box" style="margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 200px"><b>${md(d.date)}（${WD[new Date(d.date + 'T00:00').getDay()]}）${esc(d.time)} の漁を編集中</b></span><button id="cancelEdit">編集をやめる</button></div>` : ''}
+${editing ? `<div class="box" style="margin:0 0 14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1 1 200px"><b>${md(d.date)}（${WD[new Date(d.date + 'T00:00').getDay()]}）の漁獲を編集中</b></span><button id="cancelEdit">編集をやめる</button></div>` : ''}
+<div class="box slipin"><h3>精算書から読み取る</h3>
+<p class="note" style="margin:0 0 10px">市場の「精算書兼水揚仕切書」のPDFかスクショを選ぶと、魚種・重さ・単価・控除額を読み取ってその日の漁獲に登録します。登録の前に確認・修正できます。</p>
+<label class="filebtn"><input type="file" id="slipIn" accept="image/*,application/pdf,.pdf">＋ 精算書を選ぶ（PDF・画像）</label></div>
 <h2>いつ・どこで</h2>
 <div class="cond">
  <div><label class="c" for="d-date">日付</label><input id="d-date" type="date" value="${esc(d.date)}" data-d="date"></div>
- <div><label class="c" for="d-time">時刻</label><input id="d-time" type="time" value="${esc(d.time)}" data-d="time"></div>
 </div>
+<p class="note" id="dayNote" style="margin:6px 0 0">${dayNote()}</p>
 <div class="placeRow" style="margin-top:12px">
  <div><label class="c" for="d-place">場所の名前</label><input id="d-place" list="placeList" placeholder="例: 大度海岸の沖" value="${esc(d.place.name)}" data-d="place" autocomplete="off"></div>
  <button id="here" type="button">現在地</button>
@@ -379,20 +438,23 @@ ${editing ? `<div class="box" style="margin:0 0 14px;display:flex;gap:10px;align
 </div></section>
 <section class="band" style="padding-top:0"><div class="wrap">
 <h2>獲れた魚</h2>${modeSw()}
-<div class="slip ${isPM(d) ? 'pm' : ''}"><div class="sh"><span class="lbl">${isPM(d) ? '夕方〜夜' : '朝〜昼過ぎ'}の漁</span><span class="sum" id="t-calc"></span></div>
+<div class="slip"><div class="sh"><span class="lbl">この日の漁獲</span><span class="sum" id="t-calc"></span></div>
 ${d.entries.length ? rowsHead(true) : '<p class="empty">まだ魚がありません。下の検索から追加してください。</p>'}
 ${d.entries.map((r, i) => rowHtml(r, 'calc', i, true)).join('')}${adder('calc')}</div>
 <p class="note">${modeNote()}単価は空欄なら相場の予想単価で計算します。実際の売値がわかったら入力してください。重さと匹数は切り替えても、それぞれの入力が残ります。</p>
 <div class="box"><h3>手数料・振込</h3><div class="cond">
  <div><label class="c" for="fee">市場・漁協の手数料（%）</label><input id="fee" type="number" inputmode="decimal" min="0" max="30" step="0.5" value="${esc(L.fee)}" data-g="fee"></div>
  <div><label class="c" for="tf">振込手数料（円/回）</label><input id="tf" type="number" inputmode="numeric" min="0" step="10" value="${esc(L.tf)}" data-g="tf"></div>
-</div><label class="chk"><input type="checkbox" id="tfOn" ${d.tfOn ? 'checked' : ''}> この漁の売上から振込手数料を引く</label>
-<p class="note" style="margin:4px 0 0">手数料は売上に対する割合です。率と額は出荷先の漁協で確認して入力してください。</p></div>
+</div><div class="cond" style="margin-top:10px">
+ <div><label class="c" for="d-ded">精算書の控除額合計（円）</label><input id="d-ded" type="number" inputmode="numeric" min="0" step="1" placeholder="なし" value="${esc(d.ded)}" data-d="ded"></div>
+ <div><label class="c" for="d-tax">魚代の消費税（円）</label><input id="d-tax" type="number" inputmode="numeric" min="0" step="1" placeholder="なし" value="${esc(d.tax)}" data-d="tax"></div>
+</div><label class="chk"><input type="checkbox" id="tfOn" ${d.tfOn ? 'checked' : ''}> この日の売上から振込手数料を引く</label>
+<p class="note" style="margin:4px 0 0">手数料（%）は売上に対する割合です。精算書の控除額合計（販売・出荷手数料、魚箱代、保管料と消費税）を入れた日は、%の代わりにその額を引きます。消費税は精算書で魚代に上乗せされる分です。</p></div>
 <div class="box"><h3>写真</h3>${thumbs(d.photos, { del: true })}
 <label class="filebtn"><input type="file" id="photoIn" accept="image/*" multiple>＋ 写真を追加（撮影・ライブラリ）</label>
 <p class="note" style="margin:6px 0 0">写真は自動で小さくしてから保存します。</p></div>
 <div style="margin-top:14px"><label class="c" for="memo">メモ</label><textarea id="memo" data-d="memo" placeholder="潮・水温・透明度など">${esc(d.memo)}</textarea></div>
-<div class="acts"><button class="pri" id="saveTrip">${editing ? '変更を保存' : 'この漁を記録する'}</button>${editing ? '' : '<button id="clearDraft">入力をクリア</button>'}</div>
+<div class="acts"><button class="pri" id="saveTrip">${editing ? '変更を保存' : 'この日の漁獲を記録する'}</button>${editing ? '' : '<button id="clearDraft">入力をクリア</button>'}</div>
 <p class="note" id="saveNote">${Store.user ? 'アカウントに保存します。フレンドに追加した人も見られます。' : (Store.mode === 'cloud' ? 'ログインしていないため、この端末にだけ保存します。' : 'この端末に保存します。')}</p>
 </div></section>`;
   initPlaceMap(); Photos.fill($('main'));
@@ -413,19 +475,23 @@ const setPlace = (lat, lng, zoom) => {
   saveL();
 };
 const tiles = m => window.L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 18, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m);
+const dayNote = () => {
+  const d = L.draft, o = Store.trips.find(x => x.date === d.date && x.id !== d.id);
+  return o ? `この日はすでに記録があります（${yen(tripNet(o))}円）。保存すると、その記録に魚を足して1日分にまとめます。` : '漁獲は1日ごとにまとめて記録します。';
+};
 const calcCalc = () => {
   const d = L.draft; let g = 0, kg = 0, n = 0;
   d.entries.forEach((r, i) => { const a = kgOf(r) * priceOf(r, true); g += a; kg += kgOf(r); n += num(r.n); const e = $(`v-calc-${i}`); if (e) e.textContent = yen(a) + '円'; });
-  const c = { fee: g * num(L.fee) / 100, tf: d.tfOn ? num(L.tf) : 0 };
+  const c = tripCost({ fee: L.fee, tf: L.tf, tfOn: d.tfOn, ded: d.ded, tax: d.tax }, g);
   const t = $('t-calc'); if (t) t.textContent = yen(g) + '円';
-  head('この漁の漁獲高', 'この漁の手取り（手数料・振込手数料を引いた額）', yen(g - c.fee - c.tf) + '<small>円</small>', subLine(g, c));
+  head('この日の漁獲高', 'この日の手取り（手数料・振込手数料を引いた額）', yen(g + c.tax - c.fee - c.tf) + '<small>円</small>', subLine(g, c));
   kv([[kg.toFixed(1) + ' kg', '総重量'], [L.mode === 'n' ? yen(n) + ' 匹' : d.entries.length + ' 種', L.mode === 'n' ? '総匹数' : '魚種の数'], [yen(kg ? g / kg : 0) + '円', '平均単価（円/kg）'], [latest ? md(latest) : '—', '相場の基準日']]);
 };
 const saveTrip = async () => {
   const d = L.draft;
   const entries = d.entries.filter(r => kgOf(r) > 0);
   if (!entries.length) { toast('重さか匹数を入れた魚を1つ以上追加してください'); return; }
-  const t = { id: d.id || uid(), photos: (d.photos || []).slice(), date: d.date || today(), time: d.time || '', place: clone(d.place), mode: L.mode, fee: num(L.fee), tf: num(L.tf), tfOn: !!d.tfOn, memo: d.memo || '',
+  const t = { id: d.id || uid(), photos: (d.photos || []).slice(), date: d.date || today(), place: clone(d.place), mode: L.mode, fee: num(L.fee), tf: num(L.tf), tfOn: !!d.tfOn, memo: d.memo || '', ded: num(d.ded) || '', tax: num(d.tax) || '',
     entries: entries.map(r => ({ sp: r.sp, kg: r.kg, n: r.n, per: r.per === '' || r.per == null ? perOf(r) : num(r.per), price: r.price, mp: mprice(r.sp) || r.mp || 0 })) };
   if (d.createdAt) t.createdAt = d.createdAt;
   const b = $('saveTrip'); b.disabled = true;
@@ -433,12 +499,111 @@ const saveTrip = async () => {
     const prev = Store.trips.find(x => x.id === t.id), before = prev?.photos || [];
     if (Store.user) for (const id of t.photos.filter(x => !before.includes(x))) { const data = await Photos.get(id); if (data) await FB.putPhoto(id, data, t.id); }
     before.filter(x => !t.photos.includes(x)).forEach(x => Photos.del(x));
-    await Store.save(t);
-    toast(d.id ? '変更を保存しました' : '記録しました。「過去の漁獲高」で見られます');
-    L.draft = newDraft({ date: t.date }); L.hist.month = t.date.slice(0, 7); L.hist.day = t.date; L.hist.open = t.id;
+    const merged = Store.trips.some(x => x.date === t.date && x.id !== t.id);
+    const saved = await Store.saveDay(t);
+    toast(merged ? 'この日の記録にまとめて保存しました' : d.id ? '変更を保存しました' : '記録しました。「過去の漁獲高」で見られます');
+    L.draft = newDraft({ date: t.date }); L.hist.month = t.date.slice(0, 7); L.hist.day = t.date; L.hist.open = saved.id;
     saveL(); render();
   } catch (e) { console.error(e); toast('保存できませんでした: ' + (e.message || e)); b.disabled = false; }
 };
+
+/* ───────── 精算書の読み取り ─────────
+   js/slip.js で読み取った行を確認画面に出し、直してから「その日の漁獲」として保存する。
+   同じ魚種が複数行あっても単価が違うことがあるので、行ごとにそのまま登録する（金額が精算書と一致する） */
+const lev = (a, b) => { const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j;
+  for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; };
+// 読み取った名前を相場にある魚種名に合わせる（1〜2文字の読み違いを直す）
+const matchSp = name => {
+  const names = [...new Set(MK.species.map(x => x.n).concat((HIST?.species || []).map(x => x.n)))], k = kana(name);
+  const ex = names.find(n => kana(n) === k); if (ex) return ex;
+  let best = null, bd = 9;
+  names.forEach(n => { const d = lev(kana(n), k); if (d < bd) { bd = d; best = n; } });
+  return best && bd <= (k.length >= 5 ? 2 : 1) ? best : name.replace(/ー{2,}$/, 'ー');
+};
+let SLIP = null;
+const slipTotals = () => {
+  const ex = SLIP.rows.reduce((s, r) => s + Math.round(num(r.kg) * num(r.price)), 0);
+  return { ex, net: ex + num(SLIP.tax) - num(SLIP.ded) };
+};
+const readSlip = async file => {
+  if (!window.Slip) { toast('読み取り機能を読み込めませんでした'); return; }
+  dlg.innerHTML = `<div class="dl"><h2>精算書を読み取り中</h2><p class="note" id="slipProg">準備しています…（初めてのときは読み取りの部品を読み込むので少し時間がかかります）</p><div class="prog"><i id="slipBar"></i></div></div>`;
+  if (!dlg.open) dlg.showModal();
+  try {
+    const r = await Slip.read(file, (p, pass) => { const b = $('slipBar'), t = $('slipProg'); if (b) b.style.width = Math.round(p * 100) + '%'; if (t) t.textContent = pass ? `読み直しています（${pass + 1}回目）…` : '文字を読み取っています…'; });
+    SLIP = { date: r.date || L.draft.date || today(), dateOk: !!r.dateOk, ded: r.ded ?? '', tax: r.tax ?? '', ex: r.ex, pay: r.pay, file: file.type.startsWith('image/') ? file : null, attach: false,
+      rows: r.rows.map(x => ({ sp: matchSp(x.name), raw: x.name, kg: x.kg, price: x.price, amount: x.amount, ok: x.ok })) };
+    if (!SLIP.rows.length) SLIP.rows.push({ sp: '', kg: '', price: '', amount: null, ok: true });
+    renderSlip(r.rows.length ? '' : '魚の行を読み取れませんでした。手で入力するか、もう一度スクショを撮って選び直してください。');
+  } catch (e) {
+    console.error(e);
+    dlg.innerHTML = `<div class="dl"><h2>読み取れませんでした</h2><p>${esc(e.message || e)}</p><div class="acts"><button class="pri" data-close>閉じる</button></div></div>`;
+  }
+};
+const renderSlip = (msg = '') => {
+  const S = SLIP, other = Store.trips.find(x => x.date === S.date), bad = S.rows.filter(r => !r.ok).length;
+  dlg.innerHTML = `<form class="dl slipdl" id="slipForm" novalidate><h2>精算書の読み取り結果</h2>
+${msg ? `<p class="err">${esc(msg)}</p>` : ''}
+<p class="note" style="margin-top:0">内容を確かめて、違うところは直してから登録してください。${bad ? `<b class="warnc">⚠の行</b>は「重さ×単価」と精算書の金額が合わないので、特に確認してください。` : '各行の「重さ×単価」は精算書の金額と一致しています。'}</p>
+<div class="cond"><div><label class="c" for="s-date">漁の日（セリ日）</label><input id="s-date" type="date" value="${esc(S.date)}" data-slip="date"${S.dateOk ? '' : ' class="badin"'}></div></div>
+${S.dateOk ? '' : '<p class="err" style="margin:4px 0 0">セリ日をうまく読み取れなかったかもしれません。日付を確かめてください。</p>'}
+<p class="note" style="margin:6px 0 10px">${other ? `この日はすでに記録があります。<b>魚の内訳は精算書の内容に置き換え</b>、場所・写真・メモはそのまま残します。` : 'この日の漁獲として新しく登録します。'}</p>
+<div class="srows"><div class="srow hd"><span class="a-sp">魚種</span><span class="a-kg">重さ（kg）</span><span class="a-pr">単価（円/kg）</span><span class="a-v">金額</span></div>
+${S.rows.map((r, i) => `<div class="srow${r.ok ? '' : ' bad'}"><input class="a-sp" list="spList" value="${esc(r.sp)}" data-slip="sp" data-i="${i}" aria-label="${i + 1}行目の魚種">${r.raw && r.raw !== r.sp ? `<small class="raw">読み取り: ${esc(r.raw)}</small>` : ''}
+<input class="a-kg" type="number" inputmode="decimal" step="0.1" min="0" value="${esc(r.kg)}" data-slip="kg" data-i="${i}" aria-label="${i + 1}行目の重さ">
+<input class="a-pr" type="number" inputmode="numeric" step="1" min="0" value="${esc(r.price)}" data-slip="price" data-i="${i}" aria-label="${i + 1}行目の単価">
+<span class="v a-v" id="sv-${i}"></span><button type="button" class="x a-x" data-slipdel="${i}" aria-label="${i + 1}行目を消す">×</button></div>`).join('')}
+</div><button type="button" id="slipAdd" style="margin-top:8px">＋ 行を足す</button>
+<datalist id="spList">${SP.map(x => `<option value="${esc(x.n)}">`).join('')}</datalist>
+<div class="cond" style="margin-top:14px">
+ <div><label class="c" for="s-ded">控除額合計（円）</label><input id="s-ded" type="number" inputmode="numeric" min="0" value="${esc(S.ded)}" data-slip="ded"></div>
+ <div><label class="c" for="s-tax">魚代の消費税（円）</label><input id="s-tax" type="number" inputmode="numeric" min="0" value="${esc(S.tax)}" data-slip="tax"></div>
+</div>
+<div class="box" id="slipSum" style="margin-top:12px"></div>
+${S.file ? `<label class="chk"><input type="checkbox" id="slipAttach" ${S.attach ? 'checked' : ''}> 精算書の画像を写真として添付する（フレンドにも見えます）</label>` : ''}
+<div class="acts"><button type="button" data-close>やめる</button><button class="pri" type="submit">この内容で登録する</button></div></form>`;
+  calcSlip();
+};
+const calcSlip = () => {
+  if (!SLIP || !$('slipSum')) return;
+  SLIP.rows.forEach((r, i) => { const e = $('sv-' + i); if (e) { const a = Math.round(num(r.kg) * num(r.price)); e.textContent = yen(a) + '円' + (r.amount != null && a !== r.amount ? `（精算書 ${yen(r.amount)}）` : ''); } });
+  const t = slipTotals(), chk = (a, b) => b == null ? '' : a === b ? ' <span class="pill ok">精算書と一致</span>' : ` <span class="pill">精算書 ${yen(b)}円</span>`;
+  $('slipSum').innerHTML = `<div class="sline"><span>魚代（税抜）</span><b>${yen(t.ex)}円${chk(t.ex, SLIP.ex)}</b></div>
+<div class="sline"><span>＋消費税</span><b>${yen(num(SLIP.tax))}円</b></div><div class="sline"><span>−控除額</span><b>${yen(num(SLIP.ded))}円</b></div>
+<div class="sline tot"><span>手取り（差引支払額）</span><b>${yen(t.net)}円${chk(t.net, SLIP.pay)}</b></div>`;
+};
+const saveSlip = async () => {
+  const S = SLIP, rows = S.rows.filter(r => r.sp.trim() && num(r.kg) > 0);
+  if (!rows.length) { toast('魚種と重さが入った行がありません'); return; }
+  if (!S.date) { toast('日付を入れてください'); return; }
+  const btn = dlg.querySelector('button[type=submit]'); if (btn) btn.disabled = true;
+  try {
+    const other = Store.trips.find(x => x.date === S.date);
+    const base = other ? clone(other) : { id: uid(), date: S.date, place: { name: '', lat: null, lng: null }, photos: [], memo: '', tfOn: true, tf: num(L.tf) };
+    const t = Object.assign(base, {
+      mode: 'kg', fee: num(L.fee), ded: num(S.ded) || '', tax: num(S.tax) || '', slip: true,
+      entries: rows.map(r => ({ sp: r.sp.trim(), kg: num(r.kg), n: '', per: perOf({ sp: r.sp.trim(), per: '' }), price: num(r.price), mp: mprice(r.sp.trim()) || 0 }))
+    });
+    t.photos = (t.photos || []).slice();
+    if (S.attach && S.file) { const data = await Photos.compress(S.file), id = uid(); await Photos.put(id, data); if (Store.user) await FB.putPhoto(id, data, t.id); t.photos.push(id); }
+    await Store.save(t);
+    dlg.close(); SLIP = null;
+    toast(`${md(t.date)}の漁獲を登録しました（${yen(tripNet(t))}円）`);
+    L.view = 'hist'; L.hist.sub = 'cal'; L.hist.month = t.date.slice(0, 7); L.hist.day = t.date; L.hist.open = t.id; saveL(); render(); window.scrollTo(0, 0);
+  } catch (e) { console.error(e); toast('登録できませんでした: ' + (e.message || e)); if (btn) btn.disabled = false; }
+};
+dlg.addEventListener('input', e => {
+  const t = e.target, k = t.dataset.slip; if (!k || !SLIP) return;
+  if (t.dataset.i != null) { const r = SLIP.rows[+t.dataset.i]; r[k] = t.value; if (k !== 'sp') r.ok = r.amount == null || Math.round(num(r.kg) * num(r.price)) === r.amount; }
+  else SLIP[k] = t.value;
+  calcSlip();
+});
+dlg.addEventListener('change', e => {
+  const t = e.target; if (!SLIP) return;
+  if (t.id === 'slipAttach') SLIP.attach = t.checked;
+  if (t.dataset.slip === 'date') { SLIP.dateOk = true; renderSlip(); }
+  else if (t.dataset.i != null) t.closest('.srow')?.classList.toggle('bad', !SLIP.rows[+t.dataset.i].ok);
+});
 
 /* ───────── ② 売上予測 ───────── */
 const renderSim = () => {
@@ -454,8 +619,8 @@ const renderSim = () => {
  <div><label class="c" for="tfn">振込の回数</label><input id="tfn" type="number" inputmode="numeric" min="0" step="1" value="${esc(s.tfn)}" data-s="tfn"></div>
 </div><p class="note" style="margin:6px 0 0">経費は氷・燃料・船代など、期間全体の合計です。</p></div>
 </div></section>
-<section class="band" style="padding-top:0"><div class="wrap"><h2>1回あたりの水揚げ（1日分）</h2>${modeSw()}
-<div class="slips">${['am', 'pm'].map(k => `<div class="slip ${k}"><div class="sh"><span class="lbl">${k === 'am' ? '朝〜昼過ぎ' : '夕方〜夜'}</span><span class="sum" id="t-${k}"></span></div>${s[k].length ? rowsHead(false) : ''}${s[k].map((r, i) => rowHtml(r, k, i, false)).join('')}${adder(k)}</div>`).join('')}</div>
+<section class="band" style="padding-top:0"><div class="wrap"><h2>1日あたりの水揚げ</h2>${modeSw()}
+<div class="slip"><div class="sh"><span class="lbl">1日分</span><span class="sum" id="t-day"></span></div>${s.day.length ? rowsHead(false) : ''}${s.day.map((r, i) => rowHtml(r, 'day', i, false)).join('')}${adder('day')}</div>
 <p class="note">${modeNote()}重さと匹数は切り替えても、それぞれの入力が残ります。</p>
 </div></section>
 <section class="band" style="padding-top:0"><div class="wrap"><h2>魚種別の売上（期間合計・手数料前）</h2><div class="bars" id="bars"></div>
@@ -464,24 +629,24 @@ const renderSim = () => {
 `;
 };
 const calcSim = () => {
-  const s = L.sim, d = Math.max(0, num(s.days)), m = s.m, by = {}, tot = { am: 0, pm: 0 }; let kg = 0, n = 0;
-  ['am', 'pm'].forEach(k => s[k].forEach((r, i) => {
-    const v = kgOf(r) * mprice(r.sp) * m; tot[k] += v; kg += kgOf(r) * m * d; n += num(r.n) * m * d;
-    const e = $(`v-${k}-${i}`); if (e) e.textContent = yen(v) + '円'; by[r.sp] = by[r.sp] || { am: 0, pm: 0 }; by[r.sp][k] += v * d;
-  }));
-  ['am', 'pm'].forEach(k => { const e = $('t-' + k); if (e) e.textContent = yen(tot[k]) + '円/回'; });
-  const g = (tot.am + tot.pm) * d, x = { fee: g * num(L.fee) / 100, tf: num(L.tf) * num(s.tfn), cost: num(s.cost) };
-  head(`${s.days}日間・1日2回潜った場合の売上予測`, '想定の手取り（手数料・振込手数料・経費を引いた額）', yen(g - x.fee - x.tf - x.cost) + '<small>円</small>', subLine(g, x));
-  kv([[yen(g / (d || 1)) + '円', '1日あたり（手数料前）'], [yen(g / ((d * 2) || 1)) + '円', '1回あたり（手数料前）'], [kg.toFixed(1) + ' kg', '総水揚量'], L.mode === 'n' ? [Math.round(n) + ' 匹', '総匹数'] : [yen(kg ? g / kg : 0) + '円', '平均単価（円/kg）']]);
-  const arr = Object.entries(by).map(([k, v]) => [k, v.am, v.pm, v.am + v.pm]).sort((a, b) => b[3] - a[3]), mx = arr.length ? arr[0][3] || 1 : 1;
-  const b = $('bars'); if (b) b.innerHTML = arr.length ? arr.map(a => `<div class="b"><span>${esc(a[0])}</span><div class="t" style="width:${a[3] / mx * 100}%"><i style="width:${a[1] / (a[3] || 1) * 100}%;background:var(--am)"></i><i style="width:${a[2] / (a[3] || 1) * 100}%;background:var(--pm)"></i></div><span class="n">${yen(a[3])}円</span></div>`).join('') + `<p class="note" style="margin-top:8px"><span style="color:var(--am)">■</span> 朝〜昼過ぎ　<span style="color:var(--pm)">■</span> 夕方〜夜</p>` : '<p class="empty">魚種を追加すると内訳が出ます。</p>';
+  const s = L.sim, d = Math.max(0, num(s.days)), m = s.m, by = {}; let tot = 0, kg = 0, n = 0;
+  s.day.forEach((r, i) => {
+    const v = kgOf(r) * mprice(r.sp) * m; tot += v; kg += kgOf(r) * m * d; n += num(r.n) * m * d;
+    const e = $(`v-day-${i}`); if (e) e.textContent = yen(v) + '円'; by[r.sp] = (by[r.sp] || 0) + v * d;
+  });
+  const e = $('t-day'); if (e) e.textContent = yen(tot) + '円/日';
+  const g = tot * d, x = { fee: g * num(L.fee) / 100, tf: num(L.tf) * num(s.tfn), cost: num(s.cost) };
+  head(`${s.days}日間潜った場合の売上予測`, '想定の手取り（手数料・振込手数料・経費を引いた額）', yen(g - x.fee - x.tf - x.cost) + '<small>円</small>', subLine(g, x));
+  kv([[yen(g / (d || 1)) + '円', '1日あたり（手数料前）'], [(kg / (d || 1)).toFixed(1) + ' kg', '1日あたりの水揚量'], [kg.toFixed(1) + ' kg', '総水揚量'], L.mode === 'n' ? [Math.round(n) + ' 匹', '総匹数'] : [yen(kg ? g / kg : 0) + '円', '平均単価（円/kg）']]);
+  const arr = Object.entries(by).sort((a, b) => b[1] - a[1]), mx = arr.length ? arr[0][1] || 1 : 1;
+  const b = $('bars'); if (b) b.innerHTML = arr.length ? arr.map(a => `<div class="b"><span>${esc(a[0])}</span><div class="t" style="width:${a[1] / mx * 100}%"><i style="width:100%;background:var(--am)"></i></div><span class="n">${yen(a[1])}円</span></div>`).join('') : '<p class="empty">魚種を追加すると内訳が出ます。</p>';
 };
 
 /* ───────── ③ 過去の漁獲高 ───────── */
 let hmap = null;
 const H = () => L.view === 'friend' ? L.fr : L.hist;
 const whoName = w => w === 'me' ? '自分' : (Store.sharers.find(s => s.uid === w)?.name || 'フレンド');
-const curTrips = () => Store.tripsOf(H().who).slice().sort((a, b) => (a.date + a.time) < (b.date + b.time) ? -1 : 1);
+const curTrips = () => Store.tripsOf(H().who).slice().sort((a, b) => a.date < b.date ? -1 : 1);
 const whoSel = () => !Store.user ? '' : `<div class="who"><label class="c" for="who">誰の記録を見るか</label><select id="who">${[['me', '自分']].concat(Store.sharers.map(s => [s.uid, s.name || s.id])).map(([v, n]) => `<option value="${esc(v)}"${H().who === v ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select>${Store.sharers.length ? '' : '<p class="note" style="margin:4px 0 0">フレンドがあなたを追加すると、その人の記録をここで選べます。</p>'}</div>`;
 const renderHist = () => {
   const h = H();
@@ -498,24 +663,24 @@ const renderCal = () => {
   for (let i = 0; i < first.getDay(); i++) cells += '<button class="out" tabindex="-1" aria-hidden="true"></button>';
   for (let d = 1; d <= days; d++) {
     const ds = `${y}-${pad(m)}-${pad(d)}`, ts = byDay[ds] || [], tot = ts.reduce((s, t) => s + tripNet(t), 0);
-    cells += `<button data-day="${ds}" aria-pressed="${h.day === ds}" class="${ds === today() ? 'today' : ''}" aria-label="${m}月${d}日${ts.length ? `、漁${ts.length}回、${yen(tot)}円` : ''}"><span>${d}</span>${ts.length ? `<span class="dots">${ts.map(t => `<i class="${isPM(t) ? 'pm' : ''}"></i>`).join('')}</span><span class="amt">${man(tot)}</span>` : ''}</button>`;
+    cells += `<button data-day="${ds}" aria-pressed="${h.day === ds}" class="${ds === today() ? 'today' : ''}" aria-label="${m}月${d}日${ts.length ? `、漁獲あり、${yen(tot)}円` : ''}"><span>${d}</span>${ts.length ? `<span class="dots"><i></i></span><span class="amt">${man(tot)}</span>` : ''}</button>`;
   }
   const dayTrips = (byDay[h.day] || []);
   const mine = H().who === 'me';
   setTimeout(() => Photos.fill($('hbody')));
   $('hbody').innerHTML = `<div class="mnav"><button data-mon="-1" aria-label="前の月">‹ 前月</button><b>${y}年${m}月</b><button data-mon="1" aria-label="次の月">次月 ›</button></div>
 <div class="cal">${WD.map(w => `<div class="dw">${w}</div>`).join('')}${cells}</div>
-<h2 style="margin-top:20px">${md(h.day)}（${WD[new Date(h.day + 'T00:00').getDay()]}）の漁</h2>
+<h2 style="margin-top:20px">${md(h.day)}（${WD[new Date(h.day + 'T00:00').getDay()]}）の漁獲</h2>
 <div class="trips">${dayTrips.length ? dayTrips.map(t => tripCard(t, mine)).join('') : `<p class="empty">この日の記録はありません。${mine ? '「漁獲高記録」から記録できます。' : ''}</p>`}</div>`;
   // 月の集計をヘッダーに
   const mt = trips.filter(t => t.date.startsWith(h.month)), g = mt.reduce((s, t) => s + tripGross(t), 0), net = mt.reduce((s, t) => s + tripNet(t), 0);
   const kg = mt.reduce((s, t) => s + tripKg(t), 0), nd = new Set(mt.map(t => t.date)).size;
   head(`${H().who === 'me' ? '' : whoName(H().who) + 'さんの'}${m}月の漁獲高`, `${m}月の手取り（手数料・振込手数料を引いた額）`, yen(net) + '<small>円</small>', `売上（手数料前） ${yen(g)}円`);
-  kv([[mt.length + ' 回', '漁の回数'], [nd + ' 日', '漁をした日数'], [kg.toFixed(1) + ' kg', '総重量'], [yen(kg ? g / kg : 0) + '円', '平均単価（円/kg）']]);
+  kv([[nd + ' 日', '漁をした日数'], [yen(nd ? net / nd : 0) + '円', '1日あたりの手取り'], [kg.toFixed(1) + ' kg', '総重量'], [yen(kg ? g / kg : 0) + '円', '平均単価（円/kg）']]);
 };
 const tripCard = (t, mine) => {
   const g = tripGross(t), c = tripCost(t, g), open = H().open === t.id;
-  return `<div class="trip ${isPM(t) ? 'pm' : ''}" id="trip-${esc(t.id)}"><button class="head" data-open="${esc(t.id)}" aria-expanded="${open}"><span class="tm">${esc(t.time || '--:--')}</span><span class="pl">${esc(t.place?.name || (t.place?.lat != null ? '地図で指定' : '場所なし'))}</span><span class="tt">${yen(g - c.fee - c.tf)}円</span></button>
+  return `<div class="trip" id="trip-${esc(t.id)}"><button class="head" data-open="${esc(t.id)}" aria-expanded="${open}"><span class="tm">${md(t.date)}</span><span class="pl">${esc(t.place?.name || (t.place?.lat != null ? '地図で指定' : '場所なし'))}</span><span class="tt">${yen(tripNet(t))}円</span></button>
 ${open ? `<div class="det"><div class="tbl"><table><thead><tr><th>魚種</th><th class="r">${t.mode === 'n' ? '匹数' : '重さ'}</th><th class="r">単価</th><th class="r">金額</th></tr></thead><tbody>${t.entries.map(r => { const k = kgOf(r, t.mode), p = priceOf(r, true); return `<tr><td>${esc(r.sp)}</td><td class="r">${t.mode === 'n' ? num(r.n) + '匹（' + k.toFixed(1) + 'kg）' : k.toFixed(1) + 'kg'}</td><td class="r">${yen(p)}円</td><td class="r">${yen(k * p)}円</td></tr>`; }).join('')}</tbody></table></div>
 ${t.photos?.length ? thumbs(t.photos, { owner: mine ? '' : H().who }) : ''}
 <p class="note">${subLine(g, c)}${t.memo ? `<br>メモ: ${esc(t.memo)}` : ''}</p>
@@ -526,19 +691,19 @@ const renderMap = () => {
   const h = H();
   $('hbody').innerHTML = `<div class="seg" role="group" aria-label="期間" style="background:transparent;padding:0">${Object.entries(PERIODS).map(([k, v]) => `<button data-period="${k}" aria-pressed="${h.period === k}">${v[0]}</button>`).join('')}</div>
 <div id="hmap" class="bigmap" role="application" aria-label="過去の漁の地図"></div>
-<p class="note">ピンを押すと、その漁の日時と漁獲高が出ます。<span style="color:var(--am)">●</span> 朝〜昼過ぎ　<span style="color:var(--pm)">●</span> 夕方〜夜</p>`;
+<p class="note">ピンを押すと、その日の漁獲高が出ます。</p>`;
   const from = ymd(new Date(Date.now() - PERIODS[h.period][1] * DAY));
   const trips = curTrips().filter(t => t.date >= from), pts = trips.filter(t => t.place?.lat != null);
   const g = trips.reduce((s, t) => s + tripGross(t), 0), net = trips.reduce((s, t) => s + tripNet(t), 0);
   head(`${h.who === 'me' ? '' : whoName(h.who) + 'さんの'}漁場マップ`, `${PERIODS[h.period][0]}の手取り`, yen(net) + '<small>円</small>', `売上（手数料前） ${yen(g)}円`);
   const top = Object.entries(pts.reduce((m, t) => { const k = t.place.name || '名前なし'; m[k] = (m[k] || 0) + tripNet(t); return m; }, {})).sort((a, b) => b[1] - a[1])[0];
-  kv([[trips.length + ' 回', '漁の回数'], [pts.length + ' 回', '場所の記録がある漁'], [top ? esc(top[0]) : '—', 'いちばん稼いだ場所'], [top ? yen(top[1]) + '円' : '—', 'その場所の手取り合計']]);
+  kv([[dayCount(trips) + ' 日', '漁をした日数'], [pts.length + ' 日', '場所の記録がある日'], [top ? esc(top[0]) : '—', 'いちばん稼いだ場所'], [top ? yen(top[1]) + '円' : '—', 'その場所の手取り合計']]);
   if (hmap) { hmap.remove(); hmap = null; }
   if (!window.L) { $('hmap').innerHTML = '<p class="empty" style="padding:16px">地図を読み込めませんでした。電波のある場所で開き直してください。</p>'; return; }
   hmap = window.L.map('hmap').setView([26.45, 127.85], 9); tiles(hmap);
-  const css = getComputedStyle(document.documentElement), am = css.getPropertyValue('--am').trim(), pm = css.getPropertyValue('--pm').trim();
-  const ms = pts.map(t => window.L.circleMarker([t.place.lat, t.place.lng], { radius: 9, color: '#fff', weight: 2, fillColor: isPM(t) ? pm : am, fillOpacity: .9 })
-    .bindPopup(`<b>${md(t.date)}（${WD[new Date(t.date + 'T00:00').getDay()]}）${esc(t.time)}</b><br>${esc(t.place.name || '')}<br>手取り ${yen(tripNet(t))}円・${tripKg(t).toFixed(1)}kg<br><button data-goto="${esc(t.id)}" style="margin-top:6px;min-height:36px">カレンダーで見る</button>`).addTo(hmap));
+  const am = getComputedStyle(document.documentElement).getPropertyValue('--am').trim();
+  const ms = pts.map(t => window.L.circleMarker([t.place.lat, t.place.lng], { radius: 9, color: '#fff', weight: 2, fillColor: am, fillOpacity: .9 })
+    .bindPopup(`<b>${md(t.date)}（${WD[new Date(t.date + 'T00:00').getDay()]}）</b><br>${esc(t.place.name || '')}<br>手取り ${yen(tripNet(t))}円・${tripKg(t).toFixed(1)}kg<br><button data-goto="${esc(t.id)}" style="margin-top:6px;min-height:36px">カレンダーで見る</button>`).addTo(hmap));
   if (ms.length) hmap.fitBounds(window.L.featureGroup(ms).getBounds().pad(0.3), { maxZoom: 14 });
   if (h.focus) { const t = pts.find(x => x.id === h.focus); if (t) { hmap.setView([t.place.lat, t.place.lng], 14); ms[pts.indexOf(t)].openPopup(); } h.focus = null; }
 };
@@ -560,24 +725,24 @@ const rankBars = (list, by, color = 'var(--am)') => {
   return `<ol class="rank">${list.map(([k, v], i) => `<li><span class="no">${i + 1}</span><span class="nm2">${esc(k)}${byN[k]?.j ? ` <small>${esc(byN[k].j)}</small>` : ''}</span><span class="n">${fmtRank(v[by], by)}</span><div class="t"><i style="width:${v[by] / mx * 100}%;background:${color}"></i></div></li>`).join('')}</ol>`;
 };
 const segBtns = (attr, opts, cur, label) => `<div class="seg sm" role="group" aria-label="${label}">${Object.entries(opts).map(([k, v]) => `<button data-${attr}="${k}" aria-pressed="${cur === k}">${v}</button>`).join('')}</div>`;
-const sumOf = trips => ({ g: trips.reduce((s, t) => s + tripGross(t), 0), net: trips.reduce((s, t) => s + tripNet(t), 0), kg: trips.reduce((s, t) => s + tripKg(t), 0), n: trips.length });
+const sumOf = trips => ({ g: trips.reduce((s, t) => s + tripGross(t), 0), net: trips.reduce((s, t) => s + tripNet(t), 0), kg: trips.reduce((s, t) => s + tripKg(t), 0), n: dayCount(trips) });
 const renderHome = () => {
   const me = Store.trips, all = sumOf(me), mon = today().slice(0, 7), yr = today().slice(0, 4), hm = L.home;
   const tm = sumOf(me.filter(t => t.date.startsWith(mon)));
   head('ホーム', '累計の手取り（手数料・振込手数料を引いた額）', yen(all.net) + '<small>円</small>', `累計売上（手数料前） ${yen(all.g)}円`);
-  kv([[yen(tm.net) + '円', `${+mon.slice(5)}月の手取り`], [tm.n + ' 回', `${+mon.slice(5)}月の漁の回数`], [all.kg.toFixed(1) + ' kg', '累計の総重量'], [all.n + ' 回', '累計の漁の回数']]);
+  kv([[yen(tm.net) + '円', `${+mon.slice(5)}月の手取り`], [tm.n + ' 日', `${+mon.slice(5)}月に漁をした日数`], [all.kg.toFixed(1) + ' kg', '累計の総重量'], [all.n + ' 日', '累計の漁の日数']]);
   // フレンドランキング
   const pre = hm.fperiod === 'month' ? mon : yr;
   const people = Store.user ? [{ uid: 'me', name: (Store.profile?.name || FB.idOf(Store.user)), trips: me }].concat(Store.sharers.map(x => ({ uid: x.uid, name: x.name || x.id, trips: Store.friendsTrips[x.uid] || [] }))) : [];
   const fr = people.map(p => ({ ...p, ...sumOf(p.trips.filter(t => t.date.startsWith(pre))) })).sort((a, b) => b.net - a.net);
   const fmx = fr.length ? fr[0].net || 1 : 1;
-  const recent = me.slice().sort((a, b) => (b.date + b.time) < (a.date + a.time) ? -1 : 1).slice(0, 3);
+  const recent = me.slice().sort((a, b) => b.date < a.date ? -1 : 1).slice(0, 3);
   $('main').innerHTML = `<section class="band"><div class="wrap home">
 <div class="card"><div class="ch"><h2>今までとった魚種ランキング</h2>${segBtns('hrank', RANK, hm.rank, '並べ方')}</div>${rankBars(rankSpecies(me, hm.rank), hm.rank)}</div>
 <div class="card"><div class="ch"><h2>フレンドランキング</h2>${segBtns('fperiod', { month: '月間', year: '年間' }, hm.fperiod, '期間')}</div>
 ${!Store.user ? `<p class="empty">${Store.mode === 'cloud' ? 'ログインすると、フレンドとの手取りランキングが出ます。' : 'ログイン機能の設定後に使えます。'}</p>` :
- `<p class="note" style="margin-top:0">${hm.fperiod === 'month' ? `${+mon.slice(5)}月` : `${yr}年`}の手取り。あなたをフレンドに追加している人が並びます。</p><ol class="rank">${fr.map((p, i) => `<li class="${p.uid === 'me' ? 'me' : ''}"><span class="no">${i + 1}</span><span class="nm2">${esc(p.name)}${p.uid === 'me' ? ' <small>あなた</small>' : ''}</span><span class="n">${yen(p.net)}円</span><div class="t"><i style="width:${Math.max(0, p.net) / fmx * 100}%;background:${p.uid === 'me' ? 'var(--am)' : 'var(--pm)'}"></i></div><small class="sub2">${p.n}回・${p.kg.toFixed(1)}kg</small></li>`).join('')}</ol>${Store.sharers.length ? '' : '<p class="note">右上のアカウントからフレンドを追加し、相手にもあなたを追加してもらうと並びます。</p>'}`}</div>
-<div class="card"><h2>最近の漁</h2>${recent.length ? `<div class="trips" style="margin-top:0">${recent.map(t => `<button class="recent" data-goto-own="${esc(t.id)}"><span class="tm">${md(t.date)} ${esc(t.time)}</span><span class="pl">${esc(t.place?.name || '')}</span><span class="tt">${yen(tripNet(t))}円</span></button>`).join('')}</div>` : '<p class="empty">「漁獲高記録」から最初の漁を記録しましょう。</p>'}</div>
+ `<p class="note" style="margin-top:0">${hm.fperiod === 'month' ? `${+mon.slice(5)}月` : `${yr}年`}の手取り。あなたをフレンドに追加している人が並びます。</p><ol class="rank">${fr.map((p, i) => `<li class="${p.uid === 'me' ? 'me' : ''}"><span class="no">${i + 1}</span><span class="nm2">${esc(p.name)}${p.uid === 'me' ? ' <small>あなた</small>' : ''}</span><span class="n">${yen(p.net)}円</span><div class="t"><i style="width:${Math.max(0, p.net) / fmx * 100}%;background:${p.uid === 'me' ? 'var(--am)' : 'var(--pm)'}"></i></div><small class="sub2">${p.n}日・${p.kg.toFixed(1)}kg</small></li>`).join('')}</ol>${Store.sharers.length ? '' : '<p class="note">右上のアカウントからフレンドを追加し、相手にもあなたを追加してもらうと並びます。</p>'}`}</div>
+<div class="card"><h2>最近の漁</h2>${recent.length ? `<div class="trips" style="margin-top:0">${recent.map(t => `<button class="recent" data-goto-own="${esc(t.id)}"><span class="tm">${md(t.date)}（${WD[new Date(t.date + 'T00:00').getDay()]}）</span><span class="pl">${esc(t.place?.name || '')}</span><span class="tt">${yen(tripNet(t))}円</span></button>`).join('')}</div>` : '<p class="empty">「漁獲高記録」から最初の漁を記録しましょう。</p>'}</div>
 </div></section>`;
 };
 
@@ -590,7 +755,7 @@ const renderFriend = () => {
   const f = L.fr;
   if (!Store.user || !Store.sharers.length) {
     head('フレンドの漁獲高', '', '—', '');
-    kv([['—', 'フレンド'], ['—', '漁の回数'], ['—', '総重量'], ['—', '手取り']]);
+    kv([['—', 'フレンド'], ['—', '漁をした日数'], ['—', '総重量'], ['—', '手取り']]);
     $('main').innerHTML = `<section class="band"><div class="wrap"><p class="empty">${!Store.user ? (Store.mode === 'cloud' ? 'ログインすると、フレンドの漁獲高を見られます。' : 'ログイン機能の設定後に使えます。') : 'まだ記録を見られるフレンドがいません。下で相手のIDを追加し、相手にもあなたのIDを追加してもらってください。'}</p>${friendBox()}</div></section>`;
     fillFriends('flist2');
     return;
@@ -608,7 +773,6 @@ const renderFriend = () => {
 };
 
 /* ───────── アカウント ───────── */
-const dlg = $('dlg');
 const openAcct = (msg = '') => {
   if (Store.mode !== 'cloud') {
     dlg.innerHTML = `<div class="dl"><h2>アカウント</h2><p>このアプリはまだログイン機能の設定前です。記録はこの端末にだけ保存されます。</p><div class="acts"><button data-close>閉じる</button></div></div>`;
@@ -649,6 +813,7 @@ const fillFriends = async (elId = 'flist') => {
 dlg.addEventListener('click', e => { if (e.target === dlg) dlg.close(); });
 dlg.addEventListener('submit', async e => {
   e.preventDefault();
+  if (e.target.id === 'slipForm') { saveSlip(); return; }
   try { await FB.login($('lid').value, $('lpw').value); dlg.close(); toast('ログインしました'); }
   catch (err) { $('lerr').textContent = /invalid|wrong|not-found|credential/.test(err.code || '') ? 'IDかパスワードが違います' : 'ログインできませんでした（' + (err.code || err.message) + '）'; }
 });
@@ -683,6 +848,7 @@ document.addEventListener('input', e => {
     const d = L.draft, k = t.dataset.d;
     if (k === 'place') { d.place.name = t.value; const p = places().find(x => x.name === t.value); if (p) setPlace(p.lat, p.lng, 13); }
     else d[k] = t.value;
+    if (k === 'ded' || k === 'tax') calc();
     saveL(); return;
   }
   if (t.dataset.f) { const r = rowsOf(t.dataset.key)[+t.dataset.i]; r[t.dataset.f] = t.value; if (t.dataset.f === 'per' && t.value !== '') L.per[r.sp] = num(t.value); calc(); }
@@ -695,7 +861,8 @@ document.addEventListener('change', async e => {
     for (const f of files) { try { const data = await Photos.compress(f), id = uid(); await Photos.put(id, data); (L.draft.photos = L.draft.photos || []).push(id); } catch (err) { toast('読み込めない写真がありました'); } }
     saveL(); render(); toast(`写真を${files.length}枚追加しました`);
   }
-  else if (t.id === 'd-time') render();
+  else if (t.id === 'd-date') { const n = $('dayNote'); if (n) n.textContent = dayNote(); }
+  else if (t.id === 'slipIn') { const f = t.files[0]; t.value = ''; if (f) readSlip(f); }
   else if (t.id === 'mkfrom' || t.id === 'mkto') { const r = trendRange(); L.mk.from = t.id === 'mkfrom' ? t.value : r[0]; L.mk.to = t.id === 'mkto' ? t.value : r[1]; if (L.mk.from > L.mk.to) [L.mk.from, L.mk.to] = [L.mk.to, L.mk.from]; L.mk.quick = ''; saveL(); drawTrend(); const a = $('mkfrom'), b = $('mkto'); if (a) a.value = L.mk.from; if (b) b.value = L.mk.to; document.querySelectorAll('[data-quick]').forEach(x => x.setAttribute('aria-pressed', 'false')); }
   else if (t.id === 'who') {
     L.fr.who = t.value; L.fr.open = null; saveL();
@@ -750,6 +917,8 @@ document.addEventListener('click', async e => {
   else if (ds.fperiod) { L.home.fperiod = ds.fperiod; render(); }
   else if (ds.frank) { L.fr.rank = ds.frank; render(); }
   else if (ds.gotoOwn) { const tr = Store.trips.find(x => x.id === ds.gotoOwn); if (tr) { L.view = 'hist'; L.hist.sub = 'cal'; L.hist.month = tr.date.slice(0, 7); L.hist.day = tr.date; L.hist.open = tr.id; render(); window.scrollTo(0, 0); } }
+  else if (ds.slipdel != null) { SLIP.rows.splice(+ds.slipdel, 1); renderSlip(); }
+  else if (t.id === 'slipAdd') { SLIP.rows.push({ sp: '', kg: '', price: '', amount: null, ok: true }); renderSlip(); dlg.querySelector(`[data-slip="sp"][data-i="${SLIP.rows.length - 1}"]`)?.focus(); }
   else if (t.id === 'acctBtn') openAcct();
   else if (ds.close != null) dlg.close();
   else if (t.id === 'logout') { await FB.logout(); dlg.close(); toast('ログアウトしました'); }

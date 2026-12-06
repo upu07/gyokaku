@@ -1,5 +1,5 @@
 /* 既存の売上試算・水揚げ記録帳を踏襲: 藍の帯に大きな数字 → 条件 → 伝票 → 内訳
-   COLOUR: 藍(--sea) 珊瑚の朱(--am)=朝〜昼 水色(--pm)=夕〜夜; TYPE: Zen Kaku Gothic New + Inter */
+   COLOUR: 藍(--sea) 珊瑚の朱(--am)=自分・強調 水色(--pm)=フレンド; TYPE: Zen Kaku Gothic New + Inter */
 :root{--bg:#fff;--ink:#0e1a24;--sub:#566876;--sea:#0b3a5c;--seaInk:#f2f7fb;--seaSub:#b7cfdf;--line:#dfe6ec;--card:#f3f7fa;--am:#e8573a;--pm:#2f9fd0;--ok:#1f8a5b;--warn:#b7791f;--bar:rgba(255,255,255,.92);
  --disp:"Zen Kaku Gothic New","Hiragino Sans",sans-serif;--num:Inter,"Zen Kaku Gothic New","Hiragino Sans",system-ui,sans-serif;color-scheme:light}
 @media (prefers-color-scheme:dark){:root{--bg:#071724;--ink:#e6eef5;--sub:#9fb2c2;--line:#1d3446;--card:#0d2234;--ok:#4cc38a;--warn:#e0a84a;--bar:rgba(7,23,36,.92);color-scheme:dark}}
@@ -42,7 +42,6 @@ label.c{display:block;font-size:13px;color:var(--sub);margin-bottom:4px}
 .mode button[aria-pressed=true]{background:var(--sea);color:var(--seaInk)}
 .slips{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,480px),1fr));gap:16px}
 .slip{background:var(--card);border-radius:12px;padding:14px;border-top:5px solid var(--am)}
-.slip.pm{border-top-color:var(--pm)}
 .sh{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .sh .lbl{font:700 18px var(--disp)}
 .sh .sum{margin-left:auto;font:600 17px var(--num);white-space:nowrap;font-variant-numeric:tabular-nums}
@@ -94,10 +93,8 @@ details summary{cursor:pointer;min-height:44px;display:flex;align-items:center;f
 .cal button[aria-pressed=true]{border-color:var(--am);box-shadow:inset 0 0 0 1px var(--am)}
 .cal button .amt{font-size:11px;font-weight:600;color:var(--am);font-variant-numeric:tabular-nums;white-space:nowrap}
 .cal button .dots{display:flex;gap:2px}.cal button .dots i{width:6px;height:6px;border-radius:50%;background:var(--am)}
-.cal button .dots i.pm{background:var(--pm)}
 .trips{display:grid;gap:10px;margin-top:16px}
 .trip{background:var(--card);border-radius:12px;padding:12px 14px;border-left:5px solid var(--am)}
-.trip.pm{border-left-color:var(--pm)}
 .trip>button.head{all:unset;cursor:pointer;display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;min-height:44px}
 .trip .tm{font:600 20px var(--num);font-variant-numeric:tabular-nums}
 .trip .pl{color:var(--sub);font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -195,3 +192,24 @@ input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and
 .ctlr{display:grid;grid-template-columns:5.5em minmax(0,1fr);align-items:center;gap:8px}
 .ctll{font-size:13px;color:var(--sub);font-weight:600}
 .ctl .seg.sm{display:flex;background:var(--bg)}.ctl .seg.sm button{flex:1;padding:0 6px}
+
+/* 精算書の読み取り */
+.slipin{margin-top:0}.slipin h3{margin-top:0}
+.slipin .filebtn{border-style:solid;border-color:var(--sea);color:var(--sea);background:var(--bg)}
+.prog{height:8px;border-radius:99px;background:var(--card);overflow:hidden;margin-top:12px}.prog i{display:block;height:100%;width:3%;background:var(--am);transition:width .3s}
+.srows{display:grid;gap:6px}
+.srow{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.2fr) 36px;grid-template-areas:"sp sp sp x" "raw raw raw raw" "kg pr v v";gap:4px 6px;align-items:center;padding:6px 8px;border-radius:8px;border-left:4px solid transparent;background:var(--card)}
+.srow.hd{font-size:12px;color:var(--sub);background:none;padding-block:0;grid-template-areas:"kg pr v v"}.srow.hd .a-sp{display:none}
+.srow .a-sp{grid-area:sp}.srow .a-kg{grid-area:kg}.srow .a-pr{grid-area:pr}.srow .a-v{grid-area:v}.srow .a-x{grid-area:x}.srow .raw{grid-area:raw}
+.srow input{min-width:0;padding-inline:8px}
+.srow .raw{font-size:11px;color:var(--sub);margin-top:-2px}
+.srow .v{font:600 13px var(--num);text-align:right;font-variant-numeric:tabular-nums}
+.srow.bad{background:#fdf3e3;border-left-color:var(--warn)}
+.srow.bad .v::before{content:'⚠ ';color:var(--warn)}
+@media (min-width:560px){.srow,.srow.hd{grid-template-columns:minmax(0,1.6fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,1.1fr) 36px;grid-template-areas:"sp kg pr v x" "raw raw raw raw raw"}.srow.hd .a-sp{display:block}}
+.slipin{margin-bottom:22px}
+.warnc{color:var(--warn)}
+.sline{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-variant-numeric:tabular-nums}.sline.tot{border-top:1px solid var(--line);margin-top:4px;padding-top:8px;font-size:17px}
+.sline b{text-align:right}
+dialog .slipdl{max-width:100%}
+.badin{border-color:var(--warn);background:#fdf3e3}
